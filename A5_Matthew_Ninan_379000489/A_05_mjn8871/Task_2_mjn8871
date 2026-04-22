@@ -1,0 +1,123 @@
+import cv2
+import numpy as np
+import math
+import os
+
+class SimpleCentroidTracker:
+    def __init__(self, max_distance=50):
+        self.next_id = 0
+        self.objects = {}       #Maps ID to a list of (x,y) centroids
+        self.max_distance = max_distance
+        self.colors = {}        #Maps ID to a specific color for the track
+
+    def update(self, detected_centroids):
+        #If no objects are detected, return current tracks
+        if len(detected_centroids) == 0:
+            return self.objects
+
+        new_objects = {}
+
+        for pt in detected_centroids:
+            matched_id = None
+            min_dist = float('inf')
+
+            #Find the closest existing tracked object
+            for obj_id, history in self.objects.items():
+                last_pt = history[-1]
+                dist = math.hypot(last_pt[0] - pt[0], last_pt[1] - pt[1])
+                
+                if dist < min_dist and dist < self.max_distance:
+                    min_dist = dist
+                    matched_id = obj_id
+
+            if matched_id is not None:
+                #Append to existing track
+                self.objects[matched_id].append(pt)
+                new_objects[matched_id] = self.objects[matched_id]
+                #Remove from dict
+                del self.objects[matched_id]
+            else:
+                #Register a new object
+                new_objects[self.next_id] = [pt]
+                #Assign a random color
+                self.colors[self.next_id] = (
+                    int(np.random.randint(50, 255)),
+                    int(np.random.randint(50, 255)),
+                    int(np.random.randint(50, 255))
+                )
+                self.next_id += 1
+
+        #Drop old tracks that were not matched
+        self.objects = new_objects
+        return self.objects
+
+
+def process_and_track(video_path):
+    if not os.path.exists(video_path):
+        print(f"Error: {video_path} not found in the current directory.")
+        return
+
+    cap = cv2.VideoCapture(video_path)
+    backSub = cv2.createBackgroundSubtractorMOG2(history=500, varThreshold=25, detectShadows=True)
+    
+    #Initialize simple centroid tracker
+    tracker = SimpleCentroidTracker(max_distance=70)
+
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+
+        #Apply GMM Background Subtraction
+        fgMask = backSub.apply(frame)
+
+        #Clean up the mask
+        _, fgMask = cv2.threshold(fgMask, 200, 255, cv2.THRESH_BINARY)
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        fgMask = cv2.morphologyEx(fgMask, cv2.MORPH_OPEN, kernel)
+        fgMask = cv2.morphologyEx(fgMask, cv2.MORPH_CLOSE, kernel)
+
+        #Extract objects
+        contours, _ = cv2.findContours(fgMask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+        centroids = []
+        for cnt in contours:
+            area = cv2.contourArea(cnt)
+            #Filter out small noise
+            if area > 400: 
+                x, y, w, h = cv2.boundingRect(cnt)
+                cx = int(x + w / 2)
+                cy = int(y + h / 2)
+                centroids.append((cx, cy))
+
+        #Update the tracker with new centroids
+        tracked_objects = tracker.update(centroids)
+
+        display_frame = cv2.cvtColor(fgMask, cv2.COLOR_GRAY2BGR)
+
+        for obj_id, history in tracked_objects.items():
+            color = tracker.colors.get(obj_id, (0, 255, 0))
+            
+            #Draw lines connecting the history of the object
+            for i in range(1, len(history)):
+                cv2.line(display_frame, history[i - 1], history[i], color, 3)
+            
+            #Highlight the current position
+            if len(history) > 0:
+                cv2.circle(display_frame, history[-1], 5, color, -1)
+
+        cv2.imshow(f'Object Tracking - {video_path}', display_frame)
+
+        keyboard = cv2.waitKey(30)
+        if keyboard == ord('q') or keyboard == 27:
+            break
+
+    cap.release()
+    cv2.destroyAllWindows()
+
+if __name__ == '__main__':
+    videos = ['boat.mp4', 'pedestrians.mp4', 'vehicles.mp4']
+    
+    for vid in videos:
+        print(f"Tracking objects in: {vid}...")
+        process_and_track(vid)

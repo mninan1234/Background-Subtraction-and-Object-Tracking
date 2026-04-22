@@ -1,0 +1,39 @@
+import cv2
+import os
+
+def process_video(video_path):
+    """Reads a video and applies GMM background subtraction."""
+    if not os.path.exists(video_path):
+        print(f"Error: {video_path} not found in the current directory.")
+        return
+
+    #Initialize video capture
+    cap = cv2.VideoCapture(video_path)
+    
+    #Initialize GMM Background Subtractor
+    backSub = cv2.createBackgroundSubtractorMOG2(history=500, varThreshold=25, detectShadows=True)
+
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break  #End of video
+
+        #Apply the background subtractor to the current frame
+        fgMask = backSub.apply(frame)
+
+        #Display the background subtracted video
+        cv2.imshow(f'GMM Background Subtraction - {video_path}', fgMask)
+
+        keyboard = cv2.waitKey(30)
+        if keyboard == ord('q') or keyboard == 27:
+            break
+
+    cap.release()
+    cv2.destroyAllWindows()
+
+if __name__ == '__main__':
+    videos = ['boat.mp4', 'pedestrians.mp4', 'vehicles.mp4']
+    
+    for vid in videos:
+        print(f"background subtraction for: {vid}...")
+        process_video(vid)
